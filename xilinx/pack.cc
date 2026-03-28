@@ -883,16 +883,36 @@ void XilinxPacker::pack_inverters()
 
 bool Arch::pack()
 {
+    bool disable_iobs = bool_or_default(settings, id("disable_iobs"));
     if (xc7) {
         XC7Packer packer;
         packer.ctx = getCtx();
         packer.pack_constants();
         packer.pack_inverters();
-        packer.pack_io();
+        if (!disable_iobs) {
+            packer.pack_io();
+        } else {
+            log_info("Skipping IO buffer insertion (--no-iobs)\n");
+            // Remove $nextpnr_ibuf/$nextpnr_obuf/$nextpnr_iobuf cells
+            std::vector<IdString> to_remove;
+            for (auto &cell : getCtx()->cells) {
+                CellInfo *ci = cell.second.get();
+                if (ci->type == id("$nextpnr_ibuf") || ci->type == id("$nextpnr_obuf") ||
+                    ci->type == id("$nextpnr_iobuf")) {
+                    for (auto &p : ci->ports)
+                        ci->disconnectPort(p.first);
+                    to_remove.push_back(ci->name);
+                }
+            }
+            for (auto &name : to_remove)
+                getCtx()->cells.erase(name);
+            log_info("    Removed %zu IO buffer cells\n", to_remove.size());
+        }
         // packer.prepare_iologic();
         packer.prepare_clocking();
         packer.pack_constants();
-        packer.pack_iologic();
+        if (!disable_iobs)
+            packer.pack_iologic();
         packer.pack_idelayctrl();
         packer.pack_clocking();
         packer.pack_muxfs();
@@ -910,11 +930,29 @@ bool Arch::pack()
         packer.ctx = getCtx();
         packer.pack_constants();
         packer.pack_inverters();
-        packer.pack_io();
-        packer.prepare_iologic();
+        if (!disable_iobs) {
+            packer.pack_io();
+            packer.prepare_iologic();
+        } else {
+            log_info("Skipping IO buffer insertion (--no-iobs)\n");
+            std::vector<IdString> to_remove;
+            for (auto &cell : getCtx()->cells) {
+                CellInfo *ci = cell.second.get();
+                if (ci->type == id("$nextpnr_ibuf") || ci->type == id("$nextpnr_obuf") ||
+                    ci->type == id("$nextpnr_iobuf")) {
+                    for (auto &p : ci->ports)
+                        ci->disconnectPort(p.first);
+                    to_remove.push_back(ci->name);
+                }
+            }
+            for (auto &name : to_remove)
+                getCtx()->cells.erase(name);
+            log_info("    Removed %zu IO buffer cells\n", to_remove.size());
+        }
         packer.prepare_clocking();
         packer.pack_constants();
-        packer.pack_iologic();
+        if (!disable_iobs)
+            packer.pack_iologic();
         packer.pack_idelayctrl();
         packer.pack_clocking();
         packer.pack_muxfs();
