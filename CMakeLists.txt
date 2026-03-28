@@ -165,7 +165,7 @@ endif()
 find_package(Sanitizers)
 
 # List of Boost libraries to include
-set(boost_libs filesystem program_options iostreams system)
+set(boost_libs filesystem program_options iostreams)
 if (Threads_FOUND)
     list(APPEND boost_libs thread)
 endif()
