@@ -54,6 +54,13 @@ struct Router2Cfg
     // of choosing a less congestion/delay-optimal route
     float estimate_weight;
 
+    // Maximum main-loop iterations before giving up (0 = unlimited)
+    int max_router_iters;
+    // Stall detection: break if overused_wires unchanged for this many iters
+    int stall_iter_limit;
+    // Periodically call bind_and_check_all to detect arch failures early
+    int bind_check_interval;
+
     // Print additional performance profiling information
     bool perf_profile = false;
 

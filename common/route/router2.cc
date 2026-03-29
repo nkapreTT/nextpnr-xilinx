@@ -1394,6 +1394,13 @@ struct Router2
         log_info("Running main router loop...\n");
         if (timing_driven)
             tmg.run(true);
+
+        // Stall detection state
+        int stall_count = 0;
+        int prev_overused = -1;
+        int prev_overuse = -1;
+        bool did_cong_reset = false;
+
         do {
             ctx->sorted_shuffle(route_queue);
 
@@ -1438,10 +1445,17 @@ struct Router2
                     }
                 }
             }
+
+            // Periodic bind check to detect arch failures early
             if (overused_wires == 0 && tmgfail == 0) {
-                // Try and actually bind nextpnr Arch API wires
                 bind_and_check_all();
+            } else if (cfg.bind_check_interval > 0 && (iter % cfg.bind_check_interval) == 0) {
+                bind_and_check_all();
+                if (arch_fail > 0)
+                    log_warning("    iter=%d: %d arch failures detected with %d overused wires still remaining\n",
+                                iter, arch_fail, overused_wires);
             }
+
             for (auto cn : failed_nets)
                 route_queue.push_back(cn);
             if (timing_driven_ripup)
@@ -1452,6 +1466,43 @@ struct Router2
                 log_info("    iter=%d wires=%d overused=%d overuse=%d archfail=%s\n", iter, total_wire_use,
                          overused_wires, total_overuse,
                          (overused_wires > 0 || tmgfail > 0) ? "NA" : std::to_string(arch_fail).c_str());
+
+            // Stall detection: if overused wires unchanged, increment stall counter
+            if (overused_wires == prev_overused && total_overuse == prev_overuse) {
+                ++stall_count;
+            } else {
+                stall_count = 0;
+            }
+            prev_overused = overused_wires;
+            prev_overuse = total_overuse;
+
+            // On stall, try resetting congestion weight once to escape local minimum
+            if (cfg.stall_iter_limit > 0 && stall_count == cfg.stall_iter_limit && !did_cong_reset) {
+                log_warning("    Routing stalled for %d iterations with %d overused wires — resetting congestion weight\n",
+                            stall_count, overused_wires);
+                curr_cong_weight = cfg.init_curr_cong_weight;
+                stall_count = 0;
+                did_cong_reset = true;
+            }
+
+            // Break on persistent stall (after reset already tried)
+            if (cfg.stall_iter_limit > 0 && stall_count >= cfg.stall_iter_limit && did_cong_reset) {
+                log_warning("    Routing stalled after congestion reset — giving up after %d iterations "
+                            "(%d overused wires, %d total overuse)\n",
+                            iter, overused_wires, total_overuse);
+                // Best-effort: try binding what we have
+                bind_and_check_all();
+                break;
+            }
+
+            // Hard iteration limit
+            if (cfg.max_router_iters > 0 && iter >= cfg.max_router_iters) {
+                log_warning("    Hit maximum router iterations (%d) with %d overused wires remaining\n",
+                            cfg.max_router_iters, overused_wires);
+                bind_and_check_all();
+                break;
+            }
+
             ++iter;
             if (curr_cong_weight < 1e9)
                 curr_cong_weight += cfg.curr_cong_mult;
@@ -1500,6 +1551,9 @@ Router2Cfg::Router2Cfg(Context *ctx)
     hist_cong_weight = ctx->setting<float>("router2/histCongWeight", 1.0f);
     curr_cong_mult = ctx->setting<float>("router2/currCongWeightMult", 2.0f);
     estimate_weight = ctx->setting<float>("router2/estimateWeight", 1.25f);
+    max_router_iters = ctx->setting<int>("router2/maxRouterIters", 2000);
+    stall_iter_limit = ctx->setting<int>("router2/stallIterLimit", 50);
+    bind_check_interval = ctx->setting<int>("router2/bindCheckInterval", 100);
     perf_profile = ctx->setting<bool>("router2/perfProfile", false);
     if (ctx->settings.count(ctx->id("router2/heatmap")))
         heatmap = ctx->settings.at(ctx->id("router2/heatmap")).as_string();
