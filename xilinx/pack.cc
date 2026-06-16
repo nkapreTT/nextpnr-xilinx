@@ -881,6 +881,38 @@ void XilinxPacker::pack_inverters()
     }
 }
 
+static void remove_nextpnr_iobs(Context *ctx)
+{
+    log_info("Skipping IO buffer insertion (--no-iobs / --out-of-context)\n");
+    auto is_nextpnr_iob = [&](IdString type) {
+        return type == ctx->id("$nextpnr_ibuf") || type == ctx->id("$nextpnr_obuf") ||
+               type == ctx->id("$nextpnr_iobuf");
+    };
+    std::vector<IdString> to_remove;
+    for (auto &cell : ctx->cells) {
+        CellInfo *ci = cell.second.get();
+        if (is_nextpnr_iob(ci->type)) {
+            for (auto &p : ci->ports)
+                ci->disconnectPort(p.first);
+            to_remove.push_back(ci->name);
+        }
+    }
+    // ctx->port_cells holds raw pointers into ctx->cells.  Erase them
+    // here before the underlying unique_ptrs go away so downstream
+    // passes (XDC handling, timing analysis) never dereference a
+    // dangling pointer.
+    std::vector<IdString> port_cells_to_remove;
+    for (auto &pcell : ctx->port_cells) {
+        if (pcell.second != nullptr && is_nextpnr_iob(pcell.second->type))
+            port_cells_to_remove.push_back(pcell.first);
+    }
+    for (auto &name : port_cells_to_remove)
+        ctx->port_cells.erase(name);
+    for (auto &name : to_remove)
+        ctx->cells.erase(name);
+    log_info("    Removed %zu IO buffer cells\n", to_remove.size());
+}
+
 bool Arch::pack()
 {
     bool disable_iobs = bool_or_default(settings, id("disable_iobs"));
@@ -892,21 +924,7 @@ bool Arch::pack()
         if (!disable_iobs) {
             packer.pack_io();
         } else {
-            log_info("Skipping IO buffer insertion (--no-iobs)\n");
-            // Remove $nextpnr_ibuf/$nextpnr_obuf/$nextpnr_iobuf cells
-            std::vector<IdString> to_remove;
-            for (auto &cell : getCtx()->cells) {
-                CellInfo *ci = cell.second.get();
-                if (ci->type == id("$nextpnr_ibuf") || ci->type == id("$nextpnr_obuf") ||
-                    ci->type == id("$nextpnr_iobuf")) {
-                    for (auto &p : ci->ports)
-                        ci->disconnectPort(p.first);
-                    to_remove.push_back(ci->name);
-                }
-            }
-            for (auto &name : to_remove)
-                getCtx()->cells.erase(name);
-            log_info("    Removed %zu IO buffer cells\n", to_remove.size());
+            remove_nextpnr_iobs(getCtx());
         }
         // packer.prepare_iologic();
         packer.prepare_clocking();
@@ -934,20 +952,7 @@ bool Arch::pack()
             packer.pack_io();
             packer.prepare_iologic();
         } else {
-            log_info("Skipping IO buffer insertion (--no-iobs)\n");
-            std::vector<IdString> to_remove;
-            for (auto &cell : getCtx()->cells) {
-                CellInfo *ci = cell.second.get();
-                if (ci->type == id("$nextpnr_ibuf") || ci->type == id("$nextpnr_obuf") ||
-                    ci->type == id("$nextpnr_iobuf")) {
-                    for (auto &p : ci->ports)
-                        ci->disconnectPort(p.first);
-                    to_remove.push_back(ci->name);
-                }
-            }
-            for (auto &name : to_remove)
-                getCtx()->cells.erase(name);
-            log_info("    Removed %zu IO buffer cells\n", to_remove.size());
+            remove_nextpnr_iobs(getCtx());
         }
         packer.prepare_clocking();
         packer.pack_constants();
